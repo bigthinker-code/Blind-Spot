@@ -1,0 +1,706 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BLINDSPOT Sampling Audit</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+Condensed:wght@500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* Layout idea: a radiology reading-room instrument. Images left (3 planes + 3D), audit read-out right; amber is reserved for "blind spot". */
+:root{
+  --bg:#0d1114; --panel:#141a1f; --panel2:#1a2128; --line:#27313b; --ink:#e6ebee; --muted:#8e9aa6;
+  --accent:#ffb02e; --cool:#5fc4d8; --ok:#4cc79a; --crit:#ff6a5c;
+  --display:"IBM Plex Sans Condensed","Arial Narrow",system-ui,sans-serif;
+  --body:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --mono:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 var(--body)}
+a{color:var(--cool)}
+header{display:flex;flex-wrap:wrap;align-items:center;gap:12px 20px;padding:14px 20px;border-bottom:1px solid var(--line);background:var(--panel)}
+.brand{font:600 22px/1 var(--display);letter-spacing:.06em}
+.brand span{color:var(--accent)}
+.tag{color:var(--muted);font-size:13px}
+.notice{margin-left:auto;display:flex;align-items:center;gap:8px;font:500 12px/1.3 var(--mono);color:var(--accent);border:1px solid #6a4b14;background:#2a1f0c;padding:6px 10px;border-radius:4px;max-width:520px}
+main{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(330px,1fr);gap:16px;padding:16px 20px 28px}
+@media (max-width:980px){main{grid-template-columns:1fr}.notice{margin-left:0}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:14px}
+.card h2{margin:0 0 10px;font:600 13px/1.2 var(--display);letter-spacing:.08em;text-transform:uppercase;color:var(--muted);text-wrap:balance}
+.toolbar{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;margin-bottom:12px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:5px;overflow:hidden}
+.seg button{background:var(--panel2);color:var(--ink);border:0;border-right:1px solid var(--line);padding:8px 12px;font:500 13px var(--body);cursor:pointer}
+.seg button:last-child{border-right:0}
+.seg button[aria-pressed="true"]{background:#2b3540;box-shadow:inset 0 -2px 0 var(--accent)}
+.seg button:hover{background:#222a33}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--cool);outline-offset:2px}
+label.ctl{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:12px}
+select{background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:4px;padding:6px 8px;font:13px var(--body)}
+.views{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+@media (max-width:520px){.views{grid-template-columns:1fr}}
+.view{position:relative;background:#000;border:1px solid var(--line);border-radius:5px;overflow:hidden;aspect-ratio:1/1}
+.view canvas{width:100%;height:100%;display:block;touch-action:none;cursor:crosshair}
+.view .lbl{position:absolute;left:8px;top:6px;font:500 11px var(--mono);color:#cfd6dc;background:rgba(0,0,0,.55);padding:2px 6px;border-radius:3px;pointer-events:none}
+.view .ori{position:absolute;font:500 11px var(--mono);color:#9aa6b2;pointer-events:none}
+.view input[type=range]{position:absolute;left:8px;right:8px;bottom:6px;width:calc(100% - 16px)}
+#v3d canvas{cursor:grab}
+.hint{color:var(--muted);font-size:12px;margin-top:10px;max-width:70ch}
+.presetdesc{color:var(--ink);font-size:13px;margin:0 0 10px;max-width:72ch}
+.side{display:flex;flex-direction:column;gap:12px}
+.tiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.tile{background:var(--panel2);border:1px solid var(--line);border-radius:5px;padding:10px 12px;position:relative}
+.tile .k{font:500 11px var(--display);letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.tile .v{font:500 26px/1.15 var(--mono);font-variant-numeric:tabular-nums;margin-top:4px}
+.tile .s{font:12px var(--mono);color:var(--muted);margin-top:2px;font-variant-numeric:tabular-nums}
+.tile.alert{border-left:3px solid var(--accent)}
+.tile.good{border-left:3px solid var(--ok)}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th{font:500 11px var(--display);letter-spacing:.05em;text-transform:uppercase;color:var(--muted);text-align:left;padding:4px 6px;border-bottom:1px solid var(--line)}
+td{padding:5px 6px;border-bottom:1px solid #1f262d;vertical-align:middle;font-variant-numeric:tabular-nums}
+td.num{font-family:var(--mono);text-align:right}
+.sw{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+.bar{position:relative;height:8px;background:#232b33;border-radius:4px;min-width:70px}
+.bar i{position:absolute;left:0;top:0;bottom:0;border-radius:4px;background:var(--cool)}
+.bar.lowp i{background:var(--accent)}
+.pill{display:inline-block;font:500 11px var(--mono);padding:2px 7px;border-radius:10px;border:1px solid}
+.pill.pass{color:var(--ok);border-color:#2f6b55}
+.pill.fail{color:var(--crit);border-color:#7a3a33}
+.pill.gap{color:var(--accent);border-color:#6a4b14}
+.checks{display:grid;gap:6px}
+.check{display:flex;justify-content:space-between;gap:10px;align-items:center}
+.verdict{margin-top:10px;padding:8px 10px;border-radius:4px;background:#1c242b;font-size:13px}
+.verdict b{color:var(--accent)}
+.sliders{display:grid;gap:10px}
+.sl{display:grid;grid-template-columns:1fr auto;gap:2px 10px;align-items:center}
+.sl label{font-size:12px;color:var(--muted)}
+.sl output{font:12px var(--mono);color:var(--ink)}
+.sl input{grid-column:1 / -1;width:100%}
+.prog{height:4px;background:#232b33;border-radius:2px;overflow:hidden;margin-top:8px}
+.prog i{display:block;height:100%;width:0;background:var(--cool);transition:width .15s}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.btn{background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:4px;padding:6px 10px;font:500 12px var(--body);cursor:pointer}
+.btn:hover{background:#222a33}
+.small{font-size:12px;color:var(--muted)}
+.cmp td.cur{background:#1e2830}
+.cmp th.cur{color:var(--ink)}
+.legend{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:12px;color:var(--muted);margin-top:8px}
+.ramp{display:inline-block;width:90px;height:8px;border-radius:4px;vertical-align:middle;background:linear-gradient(90deg,rgba(255,176,46,.95),rgba(255,176,46,.35),rgba(95,196,216,.25))}
+.prose p{margin:0 0 8px;max-width:65ch}
+.prose ul{margin:0 0 8px 18px;padding:0;max-width:65ch}
+
+.tour{display:grid;grid-template-columns:1fr auto;gap:8px 16px;align-items:center;background:#1b232b;border:1px solid #2d3945;border-radius:6px;padding:12px 14px;margin-bottom:12px}
+.tour .step{font:500 11px var(--mono);color:var(--accent);letter-spacing:.06em}
+.tour h3{margin:2px 0 4px;font:600 18px/1.25 var(--display);letter-spacing:.02em;text-wrap:balance}
+.tour p{margin:0;max-width:70ch;color:var(--ink);font-size:14px}
+.tour .nav{display:flex;gap:8px;align-items:center}
+.tour .btn.primary{background:var(--accent);color:#141a1f;border-color:var(--accent);font-weight:600}
+.tourdots{display:flex;gap:4px;margin-top:8px}
+.tourdots i{width:18px;height:3px;border-radius:2px;background:#33404c}
+.tourdots i.on{background:var(--accent)}
+@media (max-width:640px){.tour{grid-template-columns:1fr}}
+#loading{padding:40px 20px;color:var(--muted);font:13px var(--mono)}
+@media (prefers-reduced-motion:reduce){.prog i{transition:none}}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">BLIND<span>SPOT</span></div>
+  <div class="tag">What did the tumour samples miss? &middot; uncertainty-aware representativeness audit for image-localised specimens</div>
+  <div class="seg" role="group" aria-label="Case" id="caseSeg">
+    <button data-case="case_real.json" aria-pressed="true">Real MRI case</button>
+    <button data-case="case_phantom.json" aria-pressed="false">Synthetic phantom</button>
+  </div>
+  <div class="notice" id="notice">Loading case…</div>
+</header>
+<div id="loading">Decoding volumes…</div>
+<main id="app" hidden>
+  <section>
+    <div class="card">
+      <div class="tour" id="tour" hidden>
+        <div><div class="step" id="tourStep"></div><h3 id="tourTitle"></h3><p id="tourText"></p><div class="tourdots" id="tourDots"></div></div>
+        <div class="nav"><button class="btn" id="tourBack">Back</button><button class="btn primary" id="tourNext">Next</button><button class="btn" id="tourExit">Explore freely</button></div>
+      </div>
+      <div class="toolbar">
+        <div class="seg" role="group" aria-label="Specimen configuration" id="presetSeg"></div>
+        <label class="ctl" for="overlaySel">Overlay
+          <select id="overlaySel">
+            <option value="habitat">Imaging habitats</option>
+            <option value="blind" selected>Blind-spot map</option>
+            <option value="prob">P(represented) under error</option>
+            <option value="comp">Segmentation compartments</option>
+            <option value="none">None</option>
+          </select>
+        </label>
+        <label class="ctl" for="chanSel">MRI <select id="chanSel"></select></label>
+        <button class="btn" id="tourStart">Guided tour</button>
+      </div>
+      <p class="presetdesc" id="presetDesc"></p>
+      <div class="views">
+        <div class="view" id="vAx"><canvas id="cAx" aria-label="Axial slice"></canvas><div class="lbl">AXIAL</div><input type="range" id="rAx" aria-label="Axial slice position"></div>
+        <div class="view" id="vCo"><canvas id="cCo" aria-label="Coronal slice"></canvas><div class="lbl">CORONAL</div><input type="range" id="rCo" aria-label="Coronal slice position"></div>
+        <div class="view" id="vSa"><canvas id="cSa" aria-label="Sagittal slice"></canvas><div class="lbl">SAGITTAL</div><input type="range" id="rSa" aria-label="Sagittal slice position"></div>
+        <div class="view" id="v3d"><div class="lbl" id="lbl3d">3D &middot; drag to rotate</div></div>
+      </div>
+      <div class="legend" id="legend"></div>
+      <p class="hint" id="hint">Click a slice to move the other two planes there. Choose <b>Custom</b> to place your own specimens: click to add, drag to move, double-click to remove.</p>
+    </div>
+  </section>
+  <aside class="side">
+    <div class="tiles" id="tiles"></div>
+    <div class="card">
+      <h2>Conventional checks vs BLINDSPOT</h2>
+      <div class="checks" id="checks"></div>
+      <div class="verdict" id="verdict"></div>
+    </div>
+    <div class="card">
+      <h2>Imaging habitats</h2>
+      <table><thead><tr><th>Habitat</th><th style="text-align:right">ml</th><th>Sampled</th><th>P(sampled) under error</th><th style="text-align:right">Voxels represented</th></tr></thead><tbody id="habBody"></tbody></table>
+    </div>
+    <div class="card">
+      <h2>Specimens</h2>
+      <table><thead><tr><th>#</th><th>Nominal habitat</th><th>P(truly in it)</th><th style="text-align:right">in tumour</th></tr></thead><tbody id="specBody"></tbody></table>
+      <div class="row" style="margin-top:8px" id="customRow" hidden>
+        <button class="btn" id="btnUndo">Remove last</button><button class="btn" id="btnClear">Clear all</button><span class="small">Click any slice to add a specimen.</span>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Localisation-error model</h2>
+      <div class="sliders">
+        <div class="sl"><label for="sSys">Registration error (shared), SD</label><output id="oSys"></output><input type="range" id="sSys" min="0" max="5" step="0.5" value="2"></div>
+        <div class="sl"><label for="sPt">Pointer / recording error, SD</label><output id="oPt"></output><input type="range" id="sPt" min="0" max="3" step="0.5" value="1"></div>
+        <div class="sl"><label for="sShift">Brain shift, mean magnitude</label><output id="oShift"></output><input type="range" id="sShift" min="0" max="10" step="0.5" value="2"></div>
+        <div class="sl"><label for="sDelta">Similarity threshold (percentile of within-habitat spread)</label><output id="oDelta"></output><input type="range" id="sDelta" min="50" max="95" step="5" value="75"></div>
+        <label class="ctl" for="dirSel">Shift direction <select id="dirSel"><option value="inward" selected>Away from craniotomy (sag)</option><option value="random">Random each draw</option></select></label>
+      </div>
+      <div class="prog" aria-hidden="true"><i id="progBar"></i></div>
+      <p class="small" id="mcStatus" style="margin:6px 0 0"></p>
+      <p class="small" style="margin:6px 0 0">Defaults are illustrative, not population estimates. Calibrate per site (e.g. from intraoperative ultrasound or MRI landmark data) before drawing conclusions.</p>
+    </div>
+    <div class="card">
+      <h2>Compare configurations</h2>
+      <table class="cmp"><thead id="cmpHead"></thead><tbody id="cmpBody"></tbody></table>
+    </div>
+    <div class="card prose" id="evidence">
+      <h2>Why this matters: the evidence</h2>
+      <p><b>Glioblastoma is spatially heterogeneous.</b> Whole-tumour 3D sampling found tumour programmes with regional specificity (<a href="https://doi.org/10.1016/j.cell.2023.12.013">Mathur et al., Cell 2024</a>). 313 image-localised biopsies showed that non-enhancing tumour carries distinct biology (<a href="https://doi.org/10.1038/s41467-023-41559-1">Hu et al., Nat Commun 2023</a>).</p>
+      <p><b>Small samples miss things.</b> In 106 glioblastomas, about half of the histological features assessed were less present when there was less tissue on the slide, including most grading features (<a href="https://doi.org/10.1007/s00701-020-04608-y">Mikkelsen et al., Acta Neurochir 2021</a>). In 329 anaplastic gliomas, 82% of resected cases were glioblastoma versus 49% of biopsied cases, consistent with under-grading on small samples (<a href="https://scholars.duke.edu/publication/709725">Glantz et al., Neurology 1991</a>). Across solid tumours, routine testing uses about 0.0005% of the tumour (<a href="https://doi.org/10.1016/j.celrep.2020.107550">Litchfield et al., Cell Rep 2020</a>).</p>
+      <p><b>Standards ask for spatial sampling but give no score.</b> Four RANO groups recommend sampling each imaging compartment and recording navigation coordinates. The framework has no quantitative measure of representativeness (<a href="https://doi.org/10.1016/S1470-2045(23)00453-9">Karschnia et al., Lancet Oncol 2023</a>).</p>
+      <p><b>Coordinates are uncertain.</b> Brain shift degrades neuronavigation accuracy during surgery (<a href="https://doi.org/10.1016/j.media.2016.08.007">Gerard et al., Med Image Anal 2017</a>). One leading image-localised biopsy programme accepts samples only when navigation error is below 1 mm (<a href="https://doi.org/10.3389/fonc.2023.1185738">Bond et al., Front Oncol 2023</a>). The newest habitat-guided sampling study lists unquantified localisation accuracy as a limitation (<a href="https://doi.org/10.1007/s11060-026-05864-1">GLIOXY, J Neurooncol 2026</a>).</p>
+      <h2 style="margin-top:12px">Applications</h2>
+      <ul>
+        <li><b>Spatial research and biobanks:</b> a representativeness report for every case in multi-region tissue collections.</li>
+        <li><b>Image-based models:</b> radiogenomic maps trained on localised biopsies can only interpolate within the imaging space those biopsies cover (<a href="https://doi.org/10.1038/s41598-021-83141-z">Hu et al., Sci Rep 2021</a>). BLINDSPOT shows where a model is extrapolating.</li>
+        <li><b>Trials:</b> quality control for protocols that collect multi-region tissue.</li>
+        <li><b>Future, after validation:</b> a biopsy adequacy flag that asks whether a diagnostic sample reached the most aggressive-looking tissue.</li>
+      </ul>
+      <p class="small">Real MRI case: TCGA-FG-6692, The Cancer Genome Atlas glioma imaging via The Cancer Imaging Archive (TCIA). Skull-stripped, co-registered and segmented with BraTS Toolkit (Kofler et al., Front Neurosci 2020) from the BrainLesion tutorials repository (Apache-2.0). Specimen positions are simulated.</p>
+    </div>
+    <div class="card prose">
+      <h2>How to read this</h2>
+      <p><b>Blind-spot map.</b> Each tumour voxel is coloured by how different its MRI signature is from the most similar specimen. Amber means no specimen resembles that tissue on imaging.</p>
+      <p><b>Effective specimens</b> is a similarity-based diversity count (Vendi score). Six near-identical specimens count as about one.</p>
+      <p><b>Under error</b> values come from Monte Carlo resampling of each specimen's position using the error model above.</p>
+      <p><b>Structural blind spot</b> is unrepresented tumour outside the resected or accessible tissue. It is reported so the specimen set's limits are explicit. It is never a target.</p>
+      <h2 style="margin-top:12px">What this does not claim</h2>
+      <ul>
+        <li>Imaging habitats are not molecular states. BLINDSPOT says nothing about the biology of unsampled tissue.</li>
+        <li>It does not recommend where to cut and is not an intraoperative guidance system.</li>
+        <li>Research prototype. Not a medical device. Not validated on patient outcomes.</li>
+      </ul>
+      <div class="row" style="margin-top:10px"><label class="btn" for="fileIn">Load exported case (.json)</label><input type="file" id="fileIn" accept=".json,application/json" hidden><span class="small" id="srcInfo"></span></div>
+    </div>
+  </aside>
+</main>
+<footer style="padding:14px 20px 26px;color:var(--muted);font-size:12px;border-top:1px solid var(--line);max-width:100%">
+  © 2026 Isha Ravichandran and the BLINDSPOT team. All rights reserved. Unpublished research prototype shared for review and demonstration only; no copying, redistribution or reuse without written permission. MRI case TCGA-FG-6692 from The Cancer Imaging Archive, used with attribution under TCIA's data usage policy; segmentation by BraTS Toolkit (Kofler et al., 2020). Not for clinical use.
+</footer>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+"use strict";
+// ---------------------------------------------------------------- state
+const S = { overlay:"blind", channel:0, preset:"A", specimens:[], customFrom:null, nominal:null, mc:null,
+  mcToken:0, deltaQ:75, radiusMm:3.0, nDraws:200, selected:-1 };
+const $ = id => document.getElementById(id);
+
+async function gunzipB64(b64){
+  const bin = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+  const ds = new DecompressionStream("gzip");
+  const buf = await new Response(new Blob([bin]).stream().pipeThrough(ds)).arrayBuffer();
+  return new Uint8Array(buf);
+}
+
+async function loadCase(obj){
+  const m = obj.meta; S.meta = m;
+  [S.nx,S.ny,S.nz] = m.shape; S.sp = m.spacing; S.N = S.nx*S.ny*S.nz;
+  S.chans = [];
+  for (const c of m.channels){ S.chans.push({...c, data: await gunzipB64(obj.vol[c.name])}); }
+  S.C = S.chans.length;
+  S.lab = await gunzipB64(obj.labels); S.masks = await gunzipB64(obj.masks);
+  S.comp = obj.comp ? await gunzipB64(obj.comp) : new Uint8Array(S.N);
+  S.presets = obj.presets; S.habs = m.habitats; S.nHab = m.habitats.length;
+  S.voxml = S.sp[0]*S.sp[1]*S.sp[2]/1000;
+  precompute();
+  buildUI();
+  setPreset("A");
+  init3D();
+  $("loading").hidden = true; $("app").hidden = false;
+  resizeAll();
+}
+const IDX = (x,y,z) => (x*S.ny + y)*S.nz + z;
+
+// ---------------------------------------------------------------- feature space
+function median(arr){ const a = Float32Array.from(arr).sort(); return a[Math.floor(a.length/2)]; }
+function pct(a, q){ const s = Float32Array.from(a).sort(); return s[Math.min(s.length-1, Math.floor(q/100*(s.length-1)))]; }
+function precompute(){
+  const t=[]; for (let i=0;i<S.N;i++) if (S.lab[i]>0) t.push(i);
+  S.Nt = t.length; S.tIdx = Int32Array.from(t);
+  S.tX = new Int16Array(S.Nt); S.tY = new Int16Array(S.Nt); S.tZ = new Int16Array(S.Nt);
+  S.tHab = new Uint8Array(S.Nt); S.tAcc = new Uint8Array(S.Nt);
+  S.t2row = new Int32Array(S.N).fill(-1);
+  for (let j=0;j<S.Nt;j++){ const i=S.tIdx[j]; S.t2row[i]=j; S.tZ[j]=i%S.nz; S.tY[j]=Math.floor(i/S.nz)%S.ny; S.tX[j]=Math.floor(i/(S.nz*S.ny)); S.tHab[j]=S.lab[i]-1; S.tAcc[j]=(S.masks[i]&2)?1:0; }
+  // robust standardisation within tumour
+  S.lut = [];
+  for (let c=0;c<S.C;c++){
+    const ch=S.chans[c], vals=new Float32Array(S.Nt);
+    for (let j=0;j<S.Nt;j++) vals[j]= ch.min + ch.data[S.tIdx[j]]/255*(ch.max-ch.min);
+    const med=median(vals), iqr=(pct(vals,75)-pct(vals,25))/1.349 || 1e-6;
+    const lut=new Float32Array(256); for (let v=0;v<256;v++) lut[v]=((ch.min+v/255*(ch.max-ch.min))-med)/iqr;
+    S.lut.push(lut);
+  }
+  S.Zt = new Float32Array(S.Nt*S.C);
+  for (let j=0;j<S.Nt;j++) for (let c=0;c<S.C;c++) S.Zt[j*S.C+c]=S.lut[c][S.chans[c].data[S.tIdx[j]]];
+  S.habVol = new Float64Array(S.nHab); S.habN = new Int32Array(S.nHab);
+  for (let j=0;j<S.Nt;j++){ S.habN[S.tHab[j]]++; }
+  for (let h=0;h<S.nHab;h++) S.habVol[h]=S.habN[h]*S.voxml;
+  S.bigHab=argmax(S.habN);
+  // habitat centroids and within-habitat distances
+  const cent = new Float64Array(S.nHab*S.C);
+  for (let j=0;j<S.Nt;j++) for (let c=0;c<S.C;c++) cent[S.tHab[j]*S.C+c]+=S.Zt[j*S.C+c];
+  for (let h=0;h<S.nHab;h++) for (let c=0;c<S.C;c++) cent[h*S.C+c]/=Math.max(1,S.habN[h]);
+  S.ownDist = new Float32Array(S.Nt);
+  for (let j=0;j<S.Nt;j++){ let s=0; for (let c=0;c<S.C;c++){ const d=S.Zt[j*S.C+c]-cent[S.tHab[j]*S.C+c]; s+=d*d;} S.ownDist[j]=Math.sqrt(s); }
+  setDelta(S.deltaQ);
+  // specimen sphere offsets
+  const r=S.radiusMm, o=[]; const rx=Math.ceil(r/S.sp[0]), ry=Math.ceil(r/S.sp[1]), rz=Math.ceil(r/S.sp[2]);
+  for (let a=-rx;a<=rx;a++) for (let b=-ry;b<=ry;b++) for (let d=-rz;d<=rz;d++) if (Math.hypot(a*S.sp[0],b*S.sp[1],d*S.sp[2])<=r+1e-9) o.push([a,b,d]);
+  S.offs=o;
+  // tumour centroid (voxels) for initial slice + 3D centring
+  let cx=0,cy=0,cz=0; for (let j=0;j<S.Nt;j++){cx+=S.tX[j];cy+=S.tY[j];cz+=S.tZ[j];}
+  S.tc=[cx/S.Nt,cy/S.Nt,cz/S.Nt];
+  S.slice={x:Math.round(S.tc[0]),y:Math.round(S.tc[1]),z:Math.round(S.tc[2])};
+  const ad=S.meta.approach_dir||[1,0,0]; const n=Math.hypot(...ad); S.approach=ad.map(v=>v/n);
+}
+function setDelta(q){ S.deltaQ=q; S.delta=pct(S.ownDist,q); S.bw=S.delta; S.d2=S.delta*S.delta; }
+
+// ---------------------------------------------------------------- metrics
+function signature(p){
+  const cx=Math.round(p[0]), cy=Math.round(p[1]), cz=Math.round(p[2]);
+  const sum=new Float64Array(S.C), hab=new Float64Array(S.nHab), comp=new Float64Array(4); let n=0;
+  for (const o of S.offs){
+    const x=cx+o[0], y=cy+o[1], z=cz+o[2];
+    if (x<0||y<0||z<0||x>=S.nx||y>=S.ny||z>=S.nz) continue;
+    const i=IDX(x,y,z); n++;
+    for (let c=0;c<S.C;c++) sum[c]+=S.lut[c][S.chans[c].data[i]];
+    const l=S.lab[i]; if (l>0) hab[l-1]++;
+    comp[S.comp[i]]++;
+  }
+  if (!n) return null;
+  for (let c=0;c<S.C;c++) sum[c]/=n;
+  let inT=0; for (let h=0;h<S.nHab;h++){ inT+=hab[h]; hab[h]/=n; }
+  let mc=0; for (let k=1;k<4;k++) if (comp[k]>comp[mc]) mc=k;
+  return {sig:sum, hab, inT:inT/n, comp: comp[mc]>0? mc:0};
+}
+function argmax(a){ let b=0; for (let i=1;i<a.length;i++) if (a[i]>a[b]) b=i; return b; }
+function distMap(sigs, out){
+  const C=S.C, Zt=S.Zt, K=sigs.length;
+  for (let j=0;j<S.Nt;j++){
+    let best=1e30; const o=j*C;
+    for (let k=0;k<K;k++){ const s=sigs[k]; let d=0; for (let c=0;c<C;c++){ const t=Zt[o+c]-s[c]; d+=t*t; } if (d<best) best=d; }
+    out[j]=best;
+  }
+  return out;
+}
+function jacobiEig(A, n){
+  const a=A.slice(); const maxIt=100;
+  for (let it=0; it<maxIt; it++){
+    let off=0; for (let i=0;i<n;i++) for (let j=i+1;j<n;j++) off+=a[i*n+j]*a[i*n+j];
+    if (off<1e-14) break;
+    for (let p=0;p<n;p++) for (let q=p+1;q<n;q++){
+      const apq=a[p*n+q]; if (Math.abs(apq)<1e-15) continue;
+      const app=a[p*n+p], aqq=a[q*n+q], th=(aqq-app)/(2*apq);
+      const t=Math.sign(th||1)/(Math.abs(th)+Math.sqrt(th*th+1)); const c=1/Math.sqrt(t*t+1), s=t*c;
+      for (let k=0;k<n;k++){ const akp=a[k*n+p], akq=a[k*n+q]; a[k*n+p]=c*akp-s*akq; a[k*n+q]=s*akp+c*akq; }
+      for (let k=0;k<n;k++){ const apk=a[p*n+k], aqk=a[q*n+k]; a[p*n+k]=c*apk-s*aqk; a[q*n+k]=s*apk+c*aqk; }
+    }
+  }
+  const ev=[]; for (let i=0;i<n;i++) ev.push(a[i*n+i]); return ev;
+}
+function vendi(sigs){
+  const K=sigs.length; if (K===0) return 0; if (K===1) return 1;
+  const A=new Float64Array(K*K);
+  for (let i=0;i<K;i++) for (let j=0;j<K;j++){ let d=0; for (let c=0;c<S.C;c++){ const t=sigs[i][c]-sigs[j][c]; d+=t*t; } A[i*K+j]=Math.exp(-d/(2*S.bw*S.bw))/K; }
+  const ev=jacobiEig(A,K); let H=0; for (const l of ev) if (l>1e-12) H-=l*Math.log(l); return Math.exp(H);
+}
+function evaluate(coords, dmapOut){
+  const sp=coords.map(signature); const valid=[], vi=[];
+  sp.forEach((s,i)=>{ if (s){ valid.push(s.sig); vi.push(i);} });
+  const dm = dmapOut || new Float32Array(S.Nt);
+  if (valid.length) distMap(valid, dm); else dm.fill(1e30);
+  const covered=new Uint8Array(S.nHab); sp.forEach(s=>{ if (s) for (let h=0;h<S.nHab;h++) if (s.hab[h]>=0.5) covered[h]=1; });
+  const repH=new Float64Array(S.nHab); let unrep=0, unrepStruct=0;
+  for (let j=0;j<S.Nt;j++){ if (dm[j]<=S.d2) repH[S.tHab[j]]++; else { unrep++; if (!S.tAcc[j]) unrepStruct++; } }
+  let rcb=0, nh=0, vw=0, tv=0, ncov=0;
+  for (let h=0;h<S.nHab;h++){ if (S.habN[h]>0){ repH[h]/=S.habN[h]; rcb+=repH[h]; nh++; tv+=S.habVol[h]; if (covered[h]){vw+=S.habVol[h]; ncov++;} } }
+  return {sp, covered, ncov, nhPresent:nh, VWHC: vw/tv, RCbal: rcb/nh, repH, ESN: vendi(valid), unrepMl: unrep*S.voxml, unrepStructMl: unrepStruct*S.voxml, dm};
+}
+function spatial(coords){
+  const P=coords.map(c=>[c[0]*S.sp[0],c[1]*S.sp[1],c[2]*S.sp[2]]); let sum=0,n=0,min=1e9;
+  for (let i=0;i<P.length;i++) for (let j=i+1;j<P.length;j++){ const d=Math.hypot(P[i][0]-P[j][0],P[i][1]-P[j][1],P[i][2]-P[j][2]); sum+=d;n++; if(d<min)min=d; }
+  return {mean: n? sum/n:0, min: n? min:0};
+}
+function checklist(ev, coords){
+  const present=new Set(); for (let j=0;j<S.Nt;j++) present.add(S.comp[S.tIdx[j]]);
+  present.delete(0);
+  const got=new Set(ev.sp.filter(Boolean).map(s=>s.comp)); got.delete(0);
+  const sx=spatial(coords);
+  const compsOK=[...present].every(c=>got.has(c));
+  const sepOK=coords.length<2 || sx.min>=10-1e-6;
+  return {present:[...present].sort(), got, compsOK, sepOK, sx, pass: compsOK && sepOK && coords.length>=present.size};
+}
+
+// ---------------------------------------------------------------- Monte Carlo
+function gauss(){ let u=0,v=0; while(!u)u=Math.random(); while(!v)v=Math.random(); return Math.sqrt(-2*Math.log(u))*Math.cos(2*Math.PI*v); }
+function errModel(){ return {sys:+$("sSys").value, pt:+$("sPt").value, shift:+$("sShift").value, dir:$("dirSel").value}; }
+function perturb(coords, em){
+  const sys=[gauss()*em.sys,gauss()*em.sys,gauss()*em.sys];
+  const mag=Math.abs(em.shift + gauss()*em.shift*0.5);
+  let v; if (em.dir==="random"){ v=[gauss(),gauss(),gauss()]; const n=Math.hypot(...v); v=v.map(a=>a/n); } else v=S.approach.map(a=>-a);
+  return coords.map(c=>[0,1,2].map(a=> c[a] + (sys[a] + gauss()*em.pt + mag*v[a])/S.sp[a]));
+}
+function runMC(){
+  const token=++S.mcToken; const coords=S.specimens.map(c=>c.slice()); const em=errModel();
+  const K=coords.length, N=S.nDraws;
+  const nomHab=S.nominal.sp.map(s=> s && s.inT>0 ? argmax(s.hab) : -1);
+  const rep=new Uint16Array(S.Nt), pH=new Float64Array(S.nHab), pS=new Float64Array(K), rcb=[], esn=[], ncov=[];
+  const clouds=[]; const dm=new Float32Array(S.Nt); let t=0;
+  $("mcStatus").textContent="Running "+N+" draws…";
+  function step(){
+    if (token!==S.mcToken) return;
+    const end=Math.min(N,t+12);
+    for (;t<end;t++){
+      const c=perturb(coords, em); if (clouds.length<60) clouds.push(c);
+      const ev=evaluate(c, dm);
+      for (let j=0;j<S.Nt;j++) if (dm[j]<=S.d2) rep[j]++;
+      for (let h=0;h<S.nHab;h++) pH[h]+=ev.covered[h];
+      ev.sp.forEach((s,i)=>{ if (s && s.inT>0 && argmax(s.hab)===nomHab[i] && s.hab[nomHab[i]]>0) pS[i]++; });
+      rcb.push(ev.RCbal); esn.push(ev.ESN); ncov.push(ev.ncov);
+    }
+    $("progBar").style.width=(100*t/N)+"%";
+    if (t<N){ requestAnimationFrame(step); return; }
+    const q=(a,p)=>pct(a,p);
+    S.mc={ pRep:Float32Array.from(rep, v=>v/N), pHab:Array.from(pH,v=>v/N), pSpec:Array.from(pS,v=>v/N),
+      rc:[q(rcb,5),q(rcb,50),q(rcb,95)], esn:[q(esn,5),q(esn,95)], ncov:[q(ncov,5),q(ncov,95)], clouds, em };
+    $("mcStatus").textContent=N+" draws · error SD "+em.sys+" / "+em.pt+" mm · shift "+em.shift+" mm ("+(em.dir==="random"?"random":"sag")+")";
+    renderPanel(); drawAll(); update3D();
+  }
+  requestAnimationFrame(step);
+}
+
+// ---------------------------------------------------------------- UI build
+function buildUI(){
+  const seg=$("presetSeg"); seg.innerHTML="";
+  [...S.presets.map(p=>({id:p.id,name:p.name})), {id:"custom",name:"Custom"}].forEach(p=>{
+    const b=document.createElement("button"); b.textContent=(p.id==="custom"?"":p.id+" · ")+p.name; b.dataset.id=p.id; b.setAttribute("aria-pressed","false");
+    b.onclick=()=>setPreset(p.id); seg.appendChild(b);
+  });
+  const cs=$("chanSel"); cs.innerHTML=""; S.chans.forEach((c,i)=>{ const o=document.createElement("option"); o.value=i; o.textContent=c.name; cs.appendChild(o); });
+  cs.onchange=()=>{ S.channel=+cs.value; drawAll(); };
+  $("overlaySel").onchange=e=>{ S.overlay=e.target.value; drawAll(); update3D(); legend(); };
+  const n=$("notice"); n.textContent=S.meta.notice + " Research prototype — not for clinical use.";
+  $("srcInfo").textContent="Source: "+S.meta.source+" · habitats: "+S.meta.habitat_source;
+  [["rAx","z",S.nz],["rCo","y",S.ny],["rSa","x",S.nx]].forEach(([id,ax,n])=>{ const r=$(id); r.min=0; r.max=n-1; r.value=S.slice[ax]; r.oninput=()=>{ S.slice[ax]=+r.value; drawAll(); }; });
+  const deb=(()=>{let t;return()=>{clearTimeout(t);t=setTimeout(()=>{recompute();},250);};})();
+  ["sSys","sPt","sShift"].forEach(id=>$(id).oninput=()=>{ outs(); deb(); });
+  $("dirSel").onchange=()=>recompute();
+  $("sDelta").oninput=()=>{ setDelta(+$("sDelta").value); outs(); deb(); };
+  $("btnUndo").onclick=()=>{ S.specimens.pop(); recompute(); };
+  $("btnClear").onclick=()=>{ S.specimens=[]; recompute(); };
+  outs(); legend(); bindViews();
+}
+function outs(){ $("oSys").textContent=$("sSys").value+" mm"; $("oPt").textContent=$("sPt").value+" mm"; $("oShift").textContent=$("sShift").value+" mm"; $("oDelta").textContent=$("sDelta").value+"th · δ "+S.delta.toFixed(2); }
+function legend(){
+  const L=$("legend"); let h="";
+  if (S.overlay==="habitat") h=S.habs.map(x=>`<span><i class="sw" style="background:${x.color}"></i>${x.name}</span>`).join("");
+  else if (S.overlay==="blind") h=`<span><span class="ramp"></span> amber: no specimen resembles this tissue (distance &gt; δ); faint blue: represented</span>`;
+  else if (S.overlay==="prob") h=`<span><span class="ramp"></span> amber: low probability of being represented once localisation error is included</span>`;
+  else if (S.overlay==="comp") h=`<span><i class="sw" style="background:#ff5c5c"></i>Enhancing</span><span><i class="sw" style="background:#a9a3c4"></i>Necrosis</span><span><i class="sw" style="background:#5b8cff"></i>FLAIR abnormality</span>`;
+  h+=`<span><i class="sw" style="background:transparent;border:1px dashed #cfd6dc"></i>resected / accessible tissue</span>`;
+  if (S.masks.some(v=>v&4)) h+=`<span><i class="sw" style="background:transparent;border:1px dashed #ff6a5c"></i>illustrative eloquent no-go zone</span>`;
+  h+=`<span>○ specimen (3 mm radius) · dots: positions under error</span>`;
+  L.innerHTML=h;
+}
+function setPreset(id){
+  S.preset=id; document.querySelectorAll("#presetSeg button").forEach(b=>b.setAttribute("aria-pressed", b.dataset.id===id?"true":"false"));
+  if (id!=="custom"){ const p=S.presets.find(p=>p.id===id); S.specimens=p.coords.map(c=>c.map(Number)); $("presetDesc").textContent=p.desc; }
+  else { $("presetDesc").textContent="Custom configuration, starting from the previous one. Click a slice to add specimens; drag to move; double-click to remove."; }
+  $("customRow").hidden = id!=="custom";
+  if (id!=="custom" && S.specimens.length){ // jump slices to first specimen cluster centre
+    const m=[0,1,2].map(a=>S.specimens.reduce((s,c)=>s+c[a],0)/S.specimens.length);
+    S.slice={x:Math.round(m[0]),y:Math.round(m[1]),z:Math.round(m[2])}; syncRanges();
+  }
+  recompute();
+}
+function syncRanges(){ $("rAx").value=S.slice.z; $("rCo").value=S.slice.y; $("rSa").value=S.slice.x; }
+function recompute(){
+  S.nominal = S.specimens.length? evaluate(S.specimens) : null;
+  S.mc=null; $("progBar").style.width="0%";
+  renderPanel(); drawAll(); update3D(); renderCompare();
+  if (S.specimens.length) runMC(); else $("mcStatus").textContent="Add specimens to run the uncertainty analysis.";
+}
+
+// ---------------------------------------------------------------- panel
+const pctf=v=>(100*v).toFixed(0)+"%";
+function renderPanel(){
+  const ev=S.nominal, mc=S.mc, K=S.specimens.length;
+  const T=$("tiles");
+  if (!ev){ T.innerHTML='<div class="tile"><div class="k">Specimens</div><div class="v">0</div></div>'; $("habBody").innerHTML=""; $("specBody").innerHTML=""; $("checks").innerHTML=""; $("verdict").textContent=""; return; }
+  const totalMl=S.Nt*S.voxml;
+  const esnS= mc? `90% under error: ${mc.esn[0].toFixed(1)}–${mc.esn[1].toFixed(1)}` : "computing…";
+  const covS= mc? `90% under error: ${mc.ncov[0]}–${mc.ncov[1]} habitats` : "computing…";
+  const rcS = mc? `90% under error: ${pctf(mc.rc[0])}–${pctf(mc.rc[2])}` : "computing…";
+  T.innerHTML=`
+   <div class="tile"><div class="k">Specimens</div><div class="v">${K}</div><div class="s">mean spacing ${spatial(S.specimens).mean.toFixed(1)} mm</div></div>
+   <div class="tile ${ev.ESN<K*0.6?'alert':'good'}"><div class="k">Effective specimens</div><div class="v">${ev.ESN.toFixed(1)}<span class="s"> / ${K}</span></div><div class="s">${esnS}</div></div>
+   <div class="tile ${ev.ncov<ev.nhPresent?'alert':'good'}"><div class="k">Habitats sampled</div><div class="v">${ev.ncov}<span class="s"> / ${ev.nhPresent}</span></div><div class="s">${covS}</div></div>
+   <div class="tile ${ev.RCbal<0.5?'alert':'good'}"><div class="k">Feature-space coverage</div><div class="v">${pctf(ev.RCbal)}</div><div class="s">${rcS}</div></div>
+   <div class="tile alert"><div class="k">Unrepresented tumour</div><div class="v">${ev.unrepMl.toFixed(1)}<span class="s"> ml</span></div><div class="s">of ${totalMl.toFixed(0)} ml imaged tumour</div></div>
+   <div class="tile"><div class="k">Structural blind spot</div><div class="v">${ev.unrepStructMl.toFixed(1)}<span class="s"> ml</span></div><div class="s">outside resected tissue</div></div>`;
+  // habitats
+  $("habBody").innerHTML=S.habs.map((h,i)=>{ if(!S.habN[i]) return "";
+    const p=mc? mc.pHab[i]:null;
+    return `<tr><td><i class="sw" style="background:${h.color}"></i>${h.name}</td><td class="num">${S.habVol[i].toFixed(1)}</td>
+     <td>${ev.covered[i]?'<span class="pill pass">yes</span>':'<span class="pill gap">blind spot</span>'}</td>
+     <td>${p===null?'<span class="small">…</span>':`<div class="row" style="flex-wrap:nowrap"><div class="bar ${p<0.8?'lowp':''}" style="flex:1"><i style="width:${100*p}%"></i></div><span class="small" style="font-family:var(--mono)">${p.toFixed(2)}</span></div>`}</td>
+     <td class="num">${pctf(ev.repH[i])}</td></tr>`; }).join("");
+  // specimens
+  $("specBody").innerHTML=ev.sp.map((s,i)=>{ if(!s) return `<tr><td>${i+1}</td><td colspan="3" class="small">outside image</td></tr>`;
+    const h=s.inT>0? argmax(s.hab):-1; const p=mc? mc.pSpec[i]:null;
+    return `<tr><td class="num" style="text-align:left">${i+1}</td><td>${h>=0?`<i class="sw" style="background:${S.habs[h].color}"></i>${S.habs[h].name}`:'<span class="small">non-tumour</span>'}</td>
+      <td>${p===null?'<span class="small">…</span>':`<div class="row" style="flex-wrap:nowrap"><div class="bar ${p<0.8?'lowp':''}" style="flex:1"><i style="width:${100*p}%"></i></div><span class="small" style="font-family:var(--mono)">${p.toFixed(2)}</span></div>`}</td>
+      <td class="num">${pctf(s.inT)}</td></tr>`; }).join("");
+  // checks
+  const ck=checklist(ev,S.specimens); const names={1:"Necrosis",2:"FLAIR abnormality",3:"Enhancing"};
+  const pill=(ok,t1,t2)=>`<span class="pill ${ok?'pass':'fail'}">${ok?t1:t2}</span>`;
+  const missedHabs=S.habs.filter((h,i)=>S.habN[i]&&!ev.covered[i]).map(h=>h.name);
+  const fragile = mc? S.habs.map((h,i)=>(ev.covered[i]&&mc.pHab[i]<0.8)?h.name:null).filter(Boolean):[];
+  $("checks").innerHTML=`
+   <div class="check"><span>Every segmentation compartment sampled (${ck.present.map(c=>names[c]).join(", ")})</span>${pill(ck.compsOK,"pass","fail")}</div>
+   <div class="check"><span>All specimens at least 10 mm apart (closest ${ck.sx.min.toFixed(1)} mm)</span>${pill(ck.sepOK,"pass","fail")}</div>
+   <div class="check"><span>Every imaging habitat sampled</span>${ev.ncov===ev.nhPresent?'<span class="pill pass">pass</span>':`<span class="pill gap">${ev.nhPresent-ev.ncov} missed</span>`}</div>
+   <div class="check"><span>Habitat coverage robust to localisation error (P ≥ 0.8)</span>${mc? (fragile.length?`<span class="pill gap">${fragile.length} fragile</span>`:'<span class="pill pass">pass</span>') : '<span class="small">…</span>'}</div>`;
+  let v="";
+  if (ck.pass && missedHabs.length) v=`Passes the checklist, but <b>${missedHabs.join(" and ")}</b> ${missedHabs.length>1?"have":"has"} no specimen. Counting compartments and distances does not show this.`;
+  else if (!ck.pass && missedHabs.length) v=`<b>${missedHabs.length} of ${ev.nhPresent} habitats</b> unsampled; ${K} specimens behave like ${ev.ESN.toFixed(1)} distinct ones.`;
+  else v=`All habitats have at least one specimen.`;
+  if (fragile.length) v+=` Under the current error model, coverage of <b>${fragile.join(", ")}</b> is uncertain (P &lt; 0.8).`;
+  $("verdict").innerHTML=v;
+}
+function renderCompare(){
+  const rows=S.presets.map(p=>{ const c=p.coords.map(x=>x.map(Number)); const ev=evaluate(c); const ck=checklist(ev,c); return {id:p.id, ev, ck}; });
+  const cur=S.preset;
+  $("cmpHead").innerHTML="<tr><th></th>"+rows.map(r=>`<th class="${r.id===cur?'cur':''}" style="text-align:right">${r.id}</th>`).join("")+"</tr>";
+  const line=(lab,f)=>"<tr><td>"+lab+"</td>"+rows.map(r=>`<td class="num ${r.id===cur?'cur':''}">${f(r)}</td>`).join("")+"</tr>";
+  $("cmpBody").innerHTML=[
+    line("Specimens", r=>r.ev.sp.length),
+    line("Mean spacing (mm)", r=>r.ck.sx.mean.toFixed(1)),
+    line("Checklist", r=>r.ck.pass?'<span class="pill pass">pass</span>':'<span class="pill fail">fail</span>'),
+    line("Habitats sampled", r=>r.ev.ncov+"/"+r.ev.nhPresent),
+    line("Effective specimens", r=>r.ev.ESN.toFixed(1)),
+    line("Feature-space coverage", r=>pctf(r.ev.RCbal)),
+    line("Unrepresented (ml)", r=>r.ev.unrepMl.toFixed(1)),
+  ].join("");
+}
+
+// ---------------------------------------------------------------- slice rendering
+const VIEWS={
+  ax:{cv:"cAx", w:()=>S.nx, h:()=>S.ny, map:(u,v)=>[S.nx-1-u, S.ny-1-v, S.slice.z], inv:(x,y,z)=>[S.nx-1-x, S.ny-1-y, z], ax:"z", ori:[["R","left"],["L","right"],["A","top"],["P","bottom"]]},
+  co:{cv:"cCo", w:()=>S.nx, h:()=>S.nz, map:(u,v)=>[S.nx-1-u, S.slice.y, S.nz-1-v], inv:(x,y,z)=>[S.nx-1-x, S.nz-1-z, y], ax:"y", ori:[["R","left"],["L","right"],["S","top"],["I","bottom"]]},
+  sa:{cv:"cSa", w:()=>S.ny, h:()=>S.nz, map:(u,v)=>[S.slice.x, S.ny-1-u, S.nz-1-v], inv:(x,y,z)=>[S.ny-1-y, S.nz-1-z, x], ax:"x", ori:[["A","left"],["P","right"],["S","top"],["I","bottom"]]},
+};
+const SCALE=4;
+function hex2rgb(h){ const n=parseInt(h.slice(1),16); return [(n>>16)&255,(n>>8)&255,n&255]; }
+function drawAll(){ if(!S.Nt) return; for (const k in VIEWS) drawView(k); }
+function drawView(k){
+  const V=VIEWS[k], cv=$(V.cv), W=V.w(), H=V.h();
+  if (cv.width!==W*SCALE){ cv.width=W*SCALE; cv.height=H*SCALE; }
+  const off=V._off || (V._off=document.createElement("canvas")); off.width=W; off.height=H;
+  const ctx=off.getContext("2d"), img=ctx.createImageData(W,H), d=img.data;
+  const ch=S.chans[S.channel].data, habC=S.habs.map(h=>hex2rgb(h.color));
+  const compC={1:hex2rgb("#a9a3c4"),2:hex2rgb("#5b8cff"),3:hex2rgb("#ff5c5c")};
+  const amber=[255,176,46], cool=[95,196,216];
+  const dm=S.nominal? S.nominal.dm:null, pr=S.mc? S.mc.pRep:null;
+  for (let v=0;v<H;v++) for (let u=0;u<W;u++){
+    const [x,y,z]=V.map(u,v); const i=IDX(x,y,z); const g=ch[i]; let r=g,gg=g,b=g;
+    const j=S.t2row[i];
+    if (j>=0){
+      let col=null,a=0;
+      if (S.overlay==="habitat"){ col=habC[S.tHab[j]]; a=.5; }
+      else if (S.overlay==="comp"){ col=compC[S.comp[i]]; a=col?.45:0; }
+      else if (S.overlay==="blind" && dm){ if (dm[j]>S.d2){ const e=Math.min(1,(Math.sqrt(dm[j])-S.delta)/S.delta); col=amber; a=.45+.45*e; } else { col=cool; a=.18; } }
+      else if (S.overlay==="prob" && pr){ const p=pr[j]; if (p<0.8){ col=amber; a=.35+.55*(1-p); } else { col=cool; a=.18; } }
+      else if (S.overlay==="prob" && !pr && dm){ col=dm[j]>S.d2?amber:cool; a=dm[j]>S.d2?.4:.15; }
+      if (col){ r=r*(1-a)+col[0]*a; gg=gg*(1-a)+col[1]*a; b=b*(1-a)+col[2]*a; }
+    }
+    // outlines: accessible (white) and no-go (red)
+    const m=S.masks[i];
+    const edge=(bit)=>{ if(!(m&bit)) return false; const nb=[[u-1,v],[u+1,v],[u,v-1],[u,v+1]]; for (const [uu,vv] of nb){ if(uu<0||vv<0||uu>=W||vv>=H) return true; const q=V.map(uu,vv); if(!(S.masks[IDX(...q)]&bit)) return true; } return false; };
+    if (!S.hideSpec && edge(2) && ((u+v)&1)){ r=230; gg=235; b=238; }
+    if (edge(4) && ((u+v)&1)){ r=255; gg=106; b=92; }
+    const o=(v*W+u)*4; d[o]=r; d[o+1]=gg; d[o+2]=b; d[o+3]=255;
+  }
+  ctx.putImageData(img,0,0);
+  const c2=cv.getContext("2d"); c2.imageSmoothingEnabled=true; c2.imageSmoothingQuality="high";
+  c2.clearRect(0,0,cv.width,cv.height); c2.drawImage(off,0,0,W*SCALE,H*SCALE);
+  // crosshair
+  const cur=V.inv(S.slice.x,S.slice.y,S.slice.z);
+  c2.strokeStyle="rgba(95,196,216,.35)"; c2.lineWidth=1; c2.setLineDash([4,4]);
+  c2.beginPath(); c2.moveTo((cur[0]+.5)*SCALE,0); c2.lineTo((cur[0]+.5)*SCALE,H*SCALE); c2.moveTo(0,(cur[1]+.5)*SCALE); c2.lineTo(W*SCALE,(cur[1]+.5)*SCALE); c2.stroke(); c2.setLineDash([]);
+  // MC clouds
+  if (S.mc && !S.hideSpec){ c2.fillStyle="rgba(255,255,255,.55)";
+    for (const draw of S.mc.clouds) draw.forEach(p=>{ const q=V.inv(p[0],p[1],p[2]); if (Math.abs(q[2]-S.slice[V.ax])<=1.5){ c2.fillRect((q[0]+.5)*SCALE-1,(q[1]+.5)*SCALE-1,2,2); } }); }
+  // specimens
+  const rpx=S.radiusMm/S.sp[0]*SCALE;
+  if (!S.hideSpec) S.specimens.forEach((p,i)=>{ const q=V.inv(p[0],p[1],p[2]); const dz=Math.abs(q[2]-S.slice[V.ax]); if (dz>3) return;
+    const X=(q[0]+.5)*SCALE, Y=(q[1]+.5)*SCALE; c2.globalAlpha= dz<=1.5?1:.45;
+    c2.strokeStyle= i===S.selected? "#ffb02e":"#ffffff"; c2.lineWidth=2; c2.beginPath(); c2.arc(X,Y,Math.max(rpx,6),0,Math.PI*2); c2.stroke();
+    c2.font="600 12px IBM Plex Mono, monospace"; c2.fillStyle="#0d1114"; c2.fillRect(X+rpx+1,Y-rpx-12,12,13); c2.fillStyle="#fff"; c2.fillText(String(i+1),X+rpx+3,Y-rpx-2); c2.globalAlpha=1; });
+  // orientation letters
+  c2.font="500 11px IBM Plex Mono, monospace"; c2.fillStyle="#9aa6b2";
+  const [L,R,T,B]=V.ori; c2.fillText(L[0],6,H*SCALE/2); c2.fillText(R[0],W*SCALE-14,H*SCALE/2); c2.fillText(T[0],W*SCALE/2,30); c2.fillText(B[0],W*SCALE/2,H*SCALE-26);
+}
+function bindViews(){
+  if (S.viewsBound) return; S.viewsBound=true;
+  for (const k in VIEWS){
+    const V=VIEWS[k], cv=$(V.cv); let drag=-1, moved=false;
+    const toVox=e=>{ const r=cv.getBoundingClientRect(); const u=Math.floor((e.clientX-r.left)/r.width*V.w()); const v=Math.floor((e.clientY-r.top)/r.height*V.h()); return V.map(Math.max(0,Math.min(V.w()-1,u)),Math.max(0,Math.min(V.h()-1,v))); };
+    const hit=p=>{ let best=-1,bd=1e9; S.specimens.forEach((s,i)=>{ const d=Math.hypot(...[0,1,2].map(a=>(s[a]-p[a])*S.sp[a])); if (d<bd){bd=d;best=i;} }); return bd<=5? best:-1; };
+    cv.addEventListener("pointerdown",e=>{ const p=toVox(e); moved=false; if (S.preset==="custom"){ drag=hit(p); S.selected=drag; if (drag>=0) cv.setPointerCapture(e.pointerId); } });
+    cv.addEventListener("pointermove",e=>{ if (drag<0) return; moved=true; S.specimens[drag]=toVox(e); S.nominal=evaluate(S.specimens); S.mc=null; drawAll(); renderPanel(); });
+    cv.addEventListener("pointerup",e=>{ const p=toVox(e);
+      if (drag>=0){ drag=-1; if (moved){ recompute(); return; } }
+      if (S.preset==="custom" && hit(p)<0){ S.specimens.push(p); recompute(); return; }
+      S.slice={x:p[0],y:p[1],z:p[2]}; syncRanges(); drawAll(); });
+    cv.addEventListener("dblclick",e=>{ if (S.preset!=="custom") return; const i=hit(toVox(e)); if (i>=0){ S.specimens.splice(i,1); S.selected=-1; recompute(); } });
+  }
+}
+
+// ---------------------------------------------------------------- 3D
+const G={};
+function init3D(){
+  if (!window.THREE){ $("lbl3d").textContent="3D view unavailable (library blocked)"; return; }
+  const host=$("v3d"); const R=new THREE.WebGLRenderer({antialias:true,alpha:false}); R.setPixelRatio(Math.min(2,devicePixelRatio)); R.setClearColor(0x000000);
+  host.insertBefore(R.domElement, host.firstChild); G.R=R;
+  G.scene=new THREE.Scene(); G.cam=new THREE.PerspectiveCamera(35,1,1,2000); G.group=new THREE.Group(); G.scene.add(G.group);
+  const c=S.tc.map((v,a)=>v*S.sp[a]); G.c=c;
+  const toW=(x,y,z)=>[x*S.sp[0]-c[0], z*S.sp[2]-c[2], -(y*S.sp[1]-c[1])];
+  G.toW=toW;
+  // tumour points
+  const pos=new Float32Array(S.Nt*3); for (let j=0;j<S.Nt;j++){ const w=toW(S.tX[j],S.tY[j],S.tZ[j]); pos.set(w,j*3); }
+  const geo=new THREE.BufferGeometry(); geo.setAttribute("position",new THREE.BufferAttribute(pos,3)); geo.setAttribute("color",new THREE.BufferAttribute(new Float32Array(S.Nt*3),3));
+  G.tum=new THREE.Points(geo,new THREE.PointsMaterial({size:1.9,vertexColors:true,transparent:true,opacity:.85,depthWrite:false})); G.group.add(G.tum);
+  // brain shell (sparse)
+  const sh=[]; for (let x=0;x<S.nx;x+=2) for (let y=0;y<S.ny;y+=2) for (let z=0;z<S.nz;z+=2){ const i=IDX(x,y,z); if (!(S.masks[i]&1)) continue; let edge=false; for (const [a,b,d] of [[2,0,0],[-2,0,0],[0,2,0],[0,-2,0],[0,0,2],[0,0,-2]]){ const X=x+a,Y=y+b,Z=z+d; if (X<0||Y<0||Z<0||X>=S.nx||Y>=S.ny||Z>=S.nz||!(S.masks[IDX(X,Y,Z)]&1)){edge=true;break;} } if (edge) sh.push(...toW(x,y,z)); }
+  const sg=new THREE.BufferGeometry(); sg.setAttribute("position",new THREE.BufferAttribute(Float32Array.from(sh),3));
+  G.group.add(new THREE.Points(sg,new THREE.PointsMaterial({size:1.2,color:0x55606b,transparent:true,opacity:.35,depthWrite:false})));
+  // no-go zone
+  const ng=[]; for (let i=0;i<S.N;i++) if ((S.masks[i]&4) && (i%3===0)){ const z=i%S.nz,y=Math.floor(i/S.nz)%S.ny,x=Math.floor(i/(S.nz*S.ny)); ng.push(...toW(x,y,z)); }
+  if (ng.length){ const ngg=new THREE.BufferGeometry(); ngg.setAttribute("position",new THREE.BufferAttribute(Float32Array.from(ng),3)); G.group.add(new THREE.Points(ngg,new THREE.PointsMaterial({size:1.4,color:0xff6a5c,transparent:true,opacity:.25,depthWrite:false}))); }
+  G.specGroup=new THREE.Group(); G.group.add(G.specGroup);
+  G.cloud=new THREE.Points(new THREE.BufferGeometry(), new THREE.PointsMaterial({size:1.6,color:0xffffff,transparent:true,opacity:.6,depthWrite:false})); G.group.add(G.cloud);
+  G.scene.add(new THREE.AmbientLight(0xffffff,.7)); const dl=new THREE.DirectionalLight(0xffffff,.6); dl.position.set(1,1,1); G.scene.add(dl);
+  G.rx=-0.35; G.ry=0.9; G.auto=true; G.dist=210;
+  let dragging=false,lx=0,ly=0; const el=R.domElement;
+  el.addEventListener("pointerdown",e=>{dragging=true;G.auto=false;lx=e.clientX;ly=e.clientY;el.setPointerCapture(e.pointerId);});
+  el.addEventListener("pointermove",e=>{ if(!dragging) return; G.ry+= (e.clientX-lx)*0.01; G.rx+=(e.clientY-ly)*0.01; G.rx=Math.max(-1.4,Math.min(1.4,G.rx)); lx=e.clientX; ly=e.clientY; });
+  el.addEventListener("pointerup",()=>dragging=false);
+  el.addEventListener("wheel",e=>{ e.preventDefault(); G.dist=Math.max(80,Math.min(500,G.dist*(1+Math.sign(e.deltaY)*0.08))); },{passive:false});
+  const reduce=matchMedia("(prefers-reduced-motion: reduce)").matches;
+  (function loop(){ if (G.R!==R) return; if (G.auto && !reduce) G.ry+=0.004; G.group.rotation.set(G.rx,G.ry,0); G.cam.position.set(0,0,G.dist); G.cam.lookAt(0,0,0); R.render(G.scene,G.cam); requestAnimationFrame(loop); })();
+  update3D();
+}
+function update3D(){
+  if (!G.tum) return;
+  const col=G.tum.geometry.attributes.color.array; const habC=S.habs.map(h=>hex2rgb(h.color).map(v=>v/255));
+  const dm=S.nominal? S.nominal.dm:null, pr=S.mc? S.mc.pRep:null;
+  for (let j=0;j<S.Nt;j++){ let c;
+    if (S.overlay==="habitat"||S.overlay==="none"||S.overlay==="comp"){ c=habC[S.tHab[j]]; if (S.tHab[j]===S.bigHab) c=c.map(v=>v*0.28); }
+    else if (S.overlay==="prob" && pr){ const p=pr[j]; c= p<0.8? [1,.69*(.6+.4*p),.18] : [.12,.24,.28]; }
+    else if (dm){ c= dm[j]>S.d2? [1,.69,.18] : [.12,.24,.28]; } else c=[.5,.5,.5];
+    col[j*3]=c[0]; col[j*3+1]=c[1]; col[j*3+2]=c[2]; }
+  G.tum.geometry.attributes.color.needsUpdate=true;
+  while (G.specGroup.children.length) G.specGroup.remove(G.specGroup.children[0]);
+  if (!S.hideSpec) S.specimens.forEach(p=>{ const m=new THREE.Mesh(new THREE.SphereGeometry(S.radiusMm,16,12), new THREE.MeshLambertMaterial({color:0xffffff,emissive:0x333333})); m.position.set(...G.toW(...p)); G.specGroup.add(m); });
+  const pts=[]; if (S.mc && !S.hideSpec) for (const d of S.mc.clouds) for (const p of d) pts.push(...G.toW(...p));
+  G.cloud.geometry.dispose(); const g=new THREE.BufferGeometry(); g.setAttribute("position",new THREE.BufferAttribute(Float32Array.from(pts),3)); G.cloud.geometry=g;
+}
+function resizeAll(){
+  if (G.R){ const host=$("v3d"); const w=host.clientWidth, h=host.clientHeight; G.R.setSize(w,h,false); G.R.domElement.style.width="100%"; G.R.domElement.style.height="100%"; G.cam.aspect=w/h; G.cam.updateProjectionMatrix(); }
+}
+addEventListener("resize",resizeAll);
+
+// ---------------------------------------------------------------- boot
+$("fileIn").addEventListener("change",async e=>{ const f=e.target.files[0]; if(!f) return; try{ const obj=JSON.parse(await f.text()); resetViewer(); await loadCase(obj); }catch(err){ $("srcInfo").textContent="Could not read that file: "+err.message; } });
+
+// ---------------------------------------------------------------- guided tour
+const TOUR=[
+  {t:"A real brain tumour, as the surgeon sees it", x:()=>S.meta.synthetic? "Contrast-enhanced T1 MRI of a synthetic tumour phantom. Scroll the slider under each view to move through the brain." : "Contrast-enhanced T1 MRI of a real glioma patient from The Cancer Imaging Archive. The bright ring is enhancing tumour. Scroll the slider under each view to move through the brain.", a:{chan:"T1c", ov:"none", hide:true}},
+  {t:"Different sequences show different tissue", x:()=>"FLAIR shows swelling and infiltrating tumour beyond the enhancing edge. Each MRI sequence tells a different part of the story.", a:{chan:"FLAIR", ov:"none", hide:true}},
+  {t:"The tumour, outlined", x:()=>"An automated segmentation separates enhancing tumour (red), necrosis (lilac) and the surrounding FLAIR abnormality (blue). This is the level today's sampling checklists work at.", a:{chan:"T1c", ov:"comp", hide:true}},
+  {t:"Inside the tumour, MRI reveals distinct regions", x:()=>"BLINDSPOT combines the sequences and finds regions that look alike on MRI, called imaging habitats. There are more of them than the three outlined compartments.", a:{chan:"T1c", ov:"habitat", hide:true}},
+  {t:"Six samples, taken the usual way", x:()=>"White circles are six tissue samples clustered where the tumour is easiest to reach. Positions are simulated. Real coordinates would come from the navigation system.", a:{preset:"A", ov:"habitat", hide:false}},
+  {t:"What did the samples miss?", x:()=>`Amber marks tissue that no sample resembles on MRI. These six samples behave like ${S.nominal?S.nominal.ESN.toFixed(1):"…"} distinct samples and reach ${S.nominal?S.nominal.ncov+" of "+S.nominal.nhPresent:"…"} imaging habitats.`, a:{preset:"A", ov:"blind", hide:false}},
+  {t:"Passing the checklist is not enough", x:()=>`This set samples every outlined compartment, with every sample at least 10 mm apart, so a conventional checklist passes. Yet only ${S.nominal?S.nominal.ncov+" of "+S.nominal.nhPresent:"…"} imaging habitats are sampled.`, a:{preset:"B", ov:"blind", hide:false}},
+  {t:"Navigation is not perfect", x:()=>"Brain shift and registration error mean a sample may not come from exactly where it was recorded. White dots show possible true positions. Amber now marks tissue with a low chance of being represented.", a:{preset:"B", ov:"prob", hide:false, shift:5}},
+  {t:"A better-spread set, and an honest answer", x:()=>`Samples spread across the imaging habitats reach ${S.nominal?S.nominal.ncov+" of "+S.nominal.nhPresent:"…"} habitats and behave like ${S.nominal?S.nominal.ESN.toFixed(1):"…"} distinct samples. BLINDSPOT never says where to cut. It reports what any set of samples can and cannot speak for.`, a:{preset:"C", ov:"blind", hide:false, shift:2}},
+];
+S.tour=-1;
+function setChan(name){ const i=S.chans.findIndex(c=>c.name===name); if(i>=0){ S.channel=i; $("chanSel").value=i; } }
+function tourApply(){
+  const st=TOUR[S.tour]; const a=st.a;
+  $("tour").hidden=false;
+  $("tourStep").textContent=`STEP ${S.tour+1} OF ${TOUR.length}`;
+  $("tourTitle").textContent=st.t;
+  $("tourDots").innerHTML=TOUR.map((_,i)=>`<i class="${i<=S.tour?'on':''}"></i>`).join("");
+  $("tourBack").disabled=S.tour===0; $("tourNext").textContent= S.tour===TOUR.length-1? "Finish":"Next";
+  S.hideSpec=!!a.hide; document.querySelector('aside').style.opacity = a.hide? .35 : 1;
+  if (a.chan) setChan(a.chan);
+  S.overlay=a.ov; $("overlaySel").value=a.ov; legend();
+  if (a.shift!==undefined){ $("sShift").value=a.shift; outs(); }
+  if (a.preset && (S.preset!==a.preset || a.shift!==undefined)) setPreset(a.preset);
+  else { drawAll(); update3D(); }
+  $("tourText").textContent=st.x();
+  setTimeout(()=>{ if (S.tour>=0 && TOUR[S.tour]===st) $("tourText").textContent=st.x(); }, 400);
+}
+function tourGo(i){ S.tour=Math.max(0,Math.min(TOUR.length-1,i)); tourApply(); }
+function tourEnd(){ S.tour=-1; S.hideSpec=false; document.querySelector('aside').style.opacity=1; $("tour").hidden=true; drawAll(); update3D(); }
+$("tourNext").onclick=()=>{ if (S.tour===TOUR.length-1) tourEnd(); else tourGo(S.tour+1); };
+$("tourBack").onclick=()=>tourGo(S.tour-1);
+$("tourExit").onclick=tourEnd;
+$("tourStart").onclick=()=>tourGo(0);
+addEventListener("keydown",e=>{ if (S.tour<0 || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return; if (e.key==="ArrowRight") $("tourNext").click(); if (e.key==="ArrowLeft" && S.tour>0) $("tourBack").click(); });
+
+function resetViewer(){ S.mcToken++; if (G.R){ G.R.domElement.remove(); } for (const k in G) delete G[k]; for (const k in VIEWS) delete VIEWS[k]._off; }
+async function openCase(url){
+  document.querySelectorAll("#caseSeg button").forEach(b=>b.setAttribute("aria-pressed", b.dataset.case===url?"true":"false"));
+  $("loading").hidden=false; $("loading").textContent="Decoding volumes…";
+  try{ const r=await fetch(url); if(!r.ok) throw new Error("HTTP "+r.status); resetViewer(); S.tour=-1; S.hideSpec=false; await loadCase(await r.json()); tourGo(0); }
+  catch(err){ $("loading").textContent="Could not load the case ("+err.message+"). Use 'Load exported case' to open a case file."; $("app").hidden=false; }
+}
+document.querySelectorAll("#caseSeg button").forEach(b=>b.onclick=()=>openCase(b.dataset.case));
+openCase("case_real.json");
+</script>
+</body>
+</html>
