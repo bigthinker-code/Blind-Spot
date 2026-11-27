@@ -50,6 +50,14 @@ select{background:var(--panel2);color:var(--ink);border:1px solid var(--line);bo
 .hint{color:var(--muted);font-size:12px;margin-top:10px;max-width:70ch}
 .presetdesc{color:var(--ink);font-size:13px;margin:0 0 10px;max-width:72ch}
 .side{display:flex;flex-direction:column;gap:12px}
+main>section{display:flex;flex-direction:column;gap:12px}
+@media (min-width:521px){.views{grid-template-columns:repeat(3,minmax(0,1fr))}}
+.bar3{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 14px;margin-bottom:10px}
+.bar3 h2{margin:0}
+.ctl3d{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px}
+.ctl3d input[type=range]{width:110px}
+.btn[aria-pressed="true"]{box-shadow:inset 0 -2px 0 var(--accent)}
+#v3d{aspect-ratio:4/3;width:100%;max-height:min(72vh,680px);background:radial-gradient(circle at 50% 40%,#1a232b,#090d10)}
 .tiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .tile{background:var(--panel2);border:1px solid var(--line);border-radius:5px;padding:10px 12px;position:relative}
 .tile .k{font:500 11px var(--display);letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
@@ -142,10 +150,23 @@ td.num{font-family:var(--mono);text-align:right}
         <div class="view" id="vAx"><canvas id="cAx" aria-label="Axial slice"></canvas><div class="lbl">AXIAL</div><input type="range" id="rAx" aria-label="Axial slice position"></div>
         <div class="view" id="vCo"><canvas id="cCo" aria-label="Coronal slice"></canvas><div class="lbl">CORONAL</div><input type="range" id="rCo" aria-label="Coronal slice position"></div>
         <div class="view" id="vSa"><canvas id="cSa" aria-label="Sagittal slice"></canvas><div class="lbl">SAGITTAL</div><input type="range" id="rSa" aria-label="Sagittal slice position"></div>
-        <div class="view" id="v3d"><div class="lbl" id="lbl3d">3D &middot; drag to rotate</div></div>
       </div>
       <div class="legend" id="legend"></div>
       <p class="hint" id="hint">Click a slice to move the other two planes there. Choose <b>Custom</b> to place your own specimens: click to add, drag to move, double-click to remove.</p>
+    </div>
+    <div class="card" id="card3d">
+      <div class="bar3">
+        <h2>3D view of this case</h2>
+        <div class="ctl3d">
+          <button class="btn" id="b3Rot" aria-pressed="true">Rotate</button>
+          <button class="btn" id="b3In" aria-label="Zoom in">Zoom +</button>
+          <button class="btn" id="b3Out" aria-label="Zoom out">Zoom &minus;</button>
+          <button class="btn" id="b3Reset">Reset view</button>
+          <label class="ctl" for="s3Op">Brain opacity <input type="range" id="s3Op" min="0" max="100" value="40"></label>
+        </div>
+      </div>
+      <div class="view" id="v3d"><div class="lbl" id="lbl3d">3D &middot; drag to rotate, scroll or pinch to zoom</div></div>
+      <p class="hint">Brain surface built from this case's MRI. Points inside the tumour follow the overlay chosen above. White spheres are the specimens.</p>
     </div>
   </section>
   <aside class="side">
@@ -599,37 +620,153 @@ function bindViews(){
 
 // ---------------------------------------------------------------- 3D
 const G={};
+let BRAIN_OP=0.4;
+function blur3(src,nx,ny,nz){
+  let a=src, b=new Float32Array(src.length);
+  const dims=[nx,ny,nz], strides=[ny*nz,nz,1];
+  for (let axis=0;axis<3;axis++){
+    const stride=strides[axis], n=dims[axis]; let i=0;
+    for (let x=0;x<nx;x++) for (let y=0;y<ny;y++) for (let z=0;z<nz;z++,i++){
+      const k=axis===0?x:axis===1?y:z; const c=a[i]; const p=k>0?a[i-stride]:c; const q=k<n-1?a[i+stride]:c; b[i]=(p+2*c+q)*0.25; }
+    const t=a; a=b; b=(t===src)?new Float32Array(src.length):t;
+  }
+  return a;
+}
+function padField(f,nx,ny,nz){
+  const px=nx+2,py=ny+2,pz=nz+2, o=new Float32Array(px*py*pz);
+  for (let x=0;x<nx;x++) for (let y=0;y<ny;y++){ const s=(x*ny+y)*nz, d=((x+1)*py+(y+1))*pz+1; for (let z=0;z<nz;z++) o[d+z]=f[s+z]; }
+  return o;
+}
+function surfaceNets(F,nx,ny,nz,iso){
+  const V=[], T=[]; const cell=new Int32Array(nx*ny*nz).fill(-1);
+  const at=(x,y,z)=>F[(x*ny+y)*nz+z];
+  const E=[[0,1],[2,3],[4,5],[6,7],[0,2],[1,3],[4,6],[5,7],[0,4],[1,5],[2,6],[3,7]];
+  const ox=[0,1,0,1,0,1,0,1], oy=[0,0,1,1,0,0,1,1], oz=[0,0,0,0,1,1,1,1];
+  const val=new Float32Array(8);
+  for (let x=0;x<nx-1;x++) for (let y=0;y<ny-1;y++) for (let z=0;z<nz-1;z++){
+    let m=0; for (let k=0;k<8;k++){ const v=at(x+ox[k],y+oy[k],z+oz[k]); val[k]=v; if (v>iso) m|=1<<k; }
+    if (m===0||m===255) continue;
+    let sx=0,sy=0,sz=0,c=0;
+    for (const [a,b] of E){ const va=val[a], vb=val[b]; if ((va>iso)===(vb>iso)) continue; const t=(iso-va)/(vb-va); sx+=ox[a]+t*(ox[b]-ox[a]); sy+=oy[a]+t*(oy[b]-oy[a]); sz+=oz[a]+t*(oz[b]-oz[a]); c++; }
+    cell[(x*ny+y)*nz+z]=V.length/3; V.push(x+sx/c,y+sy/c,z+sz/c);
+  }
+  const ci=(x,y,z)=>cell[(x*ny+y)*nz+z];
+  for (let x=1;x<nx-1;x++) for (let y=1;y<ny-1;y++) for (let z=1;z<nz-1;z++){
+    const p=[x,y,z], f0=at(x,y,z)>iso;
+    for (let a=0;a<3;a++){
+      const q=[x,y,z]; q[a]++; if ((at(q[0],q[1],q[2])>iso)===f0) continue;
+      const u=(a+1)%3, v=(a+2)%3;
+      const c=(du,dv)=>{ const r=[x,y,z]; r[u]+=du; r[v]+=dv; return ci(r[0],r[1],r[2]); };
+      const c0=c(-1,-1), c1=c(0,-1), c2=c(0,0), c3=c(-1,0);
+      if (c0<0||c1<0||c2<0||c3<0) continue;
+      if (f0) T.push(c0,c1,c2,c0,c2,c3); else T.push(c0,c2,c1,c0,c3,c2);
+    }
+  }
+  return {V:Float32Array.from(V), T:Uint32Array.from(T)};
+}
+function brainSolid(S){
+  const nx=S.nx, ny=S.ny, nz=S.nz, N=S.N, ch=S.chans[0].data, mk=S.masks;
+  const hist=new Uint32Array(256); let cnt=0;
+  for (let i=0;i<N;i++) if (mk[i]&1){ hist[ch[i]]++; cnt++; }
+  let acc=0, med=0; for (let v=0;v<256;v++){ acc+=hist[v]; if (acc>=cnt/2){ med=v; break; } }
+  const f=new Float32Array(N); for (let i=0;i<N;i++) f[i]=(mk[i]&1)?ch[i]:0;
+  const g=blur3(f,nx,ny,nz), thr=med*0.7;
+  const sy=nz, sx=ny*nz;
+  const solid=new Uint8Array(N); for (let i=0;i<N;i++) solid[i]=g[i]>thr?1:0;
+  const nbrs=(i,fn)=>{ const x=(i/sx)|0, y=((i/sy)|0)%ny, z=i%nz;
+    if (x>0) fn(i-sx); if (x<nx-1) fn(i+sx); if (y>0) fn(i-sy); if (y<ny-1) fn(i+sy); if (z>0) fn(i-1); if (z<nz-1) fn(i+1); };
+  // flood the outside so internal cavities (ventricles, necrosis) do not make inner surfaces
+  const out=new Uint8Array(N), st=new Int32Array(N); let sp=0;
+  const seed=i=>{ if (!solid[i] && !out[i]){ out[i]=1; st[sp++]=i; } };
+  for (let x=0;x<nx;x++) for (let y=0;y<ny;y++){ seed((x*ny+y)*nz); seed((x*ny+y)*nz+nz-1); }
+  for (let x=0;x<nx;x++) for (let z=0;z<nz;z++){ seed(x*sx+z); seed(x*sx+(ny-1)*sy+z); }
+  for (let y=0;y<ny;y++) for (let z=0;z<nz;z++){ seed(y*sy+z); seed((nx-1)*sx+y*sy+z); }
+  while (sp>0){ const i=st[--sp]; nbrs(i,j=>{ if (!solid[j] && !out[j]){ out[j]=1; st[sp++]=j; } }); }
+  for (let i=0;i<N;i++) solid[i]=out[i]?0:1;
+  // keep the largest connected piece
+  const seen=new Uint8Array(N), order=new Int32Array(N); let n=0, bs=0, bl=0;
+  for (let s=0;s<N;s++){ if (!solid[s]||seen[s]) continue; const b0=n; seen[s]=1; st[0]=s; sp=1;
+    while (sp>0){ const i=st[--sp]; order[n++]=i; nbrs(i,j=>{ if (solid[j]&&!seen[j]){ seen[j]=1; st[sp++]=j; } }); }
+    if (n-b0>bl){ bl=n-b0; bs=b0; } }
+  const fin=new Float32Array(N);
+  if (bl>cnt*0.25){ for (let k=bs;k<bs+bl;k++) fin[order[k]]=1; } else { for (let i=0;i<N;i++) if (mk[i]&1) fin[i]=1; }
+  return fin;
+}
+
+function snMesh(field,nx,ny,nz,toW){
+  const r=surfaceNets(padField(field,nx,ny,nz),nx+2,ny+2,nz+2,0.5);
+  const p=new Float32Array(r.V.length);
+  for (let k=0;k<r.V.length;k+=3){ const w=toW(r.V[k]-1,r.V[k+1]-1,r.V[k+2]-1); p[k]=w[0]; p[k+1]=w[1]; p[k+2]=w[2]; }
+  const g=new THREE.BufferGeometry(); g.setAttribute("position",new THREE.BufferAttribute(p,3)); g.setIndex(new THREE.BufferAttribute(r.T,1)); g.computeVertexNormals();
+  return g;
+}
+function setBrainOpacity(v){
+  BRAIN_OP=v; if (!G.brainMat) return; const m=G.brainMat, solid=v>=0.99;
+  m.opacity=v; m.transparent=!solid; m.depthWrite=solid; m.side=solid?THREE.FrontSide:THREE.DoubleSide; m.needsUpdate=true;
+  if (G.brain) G.brain.visible=v>0.01;
+}
+function buildBrain(R){
+  if (G.R!==R) return;
+  try{
+    const {nx,ny,nz}=S;
+    const fin=brainSolid(S);
+    const smooth=blur3(blur3(fin,nx,ny,nz),nx,ny,nz);
+    const geo=snMesh(smooth,nx,ny,nz,G.toW);
+    G.brainMat=new THREE.MeshPhongMaterial({color:0xe3a79a,specular:0x2a1a17,shininess:22,side:THREE.DoubleSide});
+    G.brain=new THREE.Mesh(geo,G.brainMat); G.brain.renderOrder=2; G.world.add(G.brain);
+    // pivot the model about the centre of the brain instead of the tumour
+    geo.computeBoundingBox(); const bb=geo.boundingBox; const ctr=bb.getCenter(new THREE.Vector3());
+    G.world.position.set(-ctr.x,-ctr.y,-ctr.z);
+    const tf=new Float32Array(S.N); for (let j=0;j<S.Nt;j++) tf[S.tIdx[j]]=1;
+    const tg=snMesh(blur3(blur3(tf,nx,ny,nz),nx,ny,nz),nx,ny,nz,G.toW);
+    const tm=new THREE.Mesh(tg,new THREE.MeshPhongMaterial({color:0xffb02e,transparent:true,opacity:.16,depthWrite:false,side:THREE.DoubleSide,shininess:30}));
+    tm.renderOrder=1; G.world.add(tm);
+    setBrainOpacity(BRAIN_OP);
+    $("lbl3d").textContent="3D \u00b7 drag to rotate, scroll or pinch to zoom";
+  }catch(err){ $("lbl3d").textContent="3D surface unavailable on this device"; }
+}
+function setAuto(v){ G.auto=v; $("b3Rot").setAttribute("aria-pressed",v?"true":"false"); }
 function init3D(){
   if (!window.THREE){ $("lbl3d").textContent="3D view unavailable (library blocked)"; return; }
-  const host=$("v3d"); const R=new THREE.WebGLRenderer({antialias:true,alpha:false}); R.setPixelRatio(Math.min(2,devicePixelRatio)); R.setClearColor(0x000000);
+  const host=$("v3d"); const R=new THREE.WebGLRenderer({antialias:true,alpha:false}); R.setPixelRatio(Math.min(2,devicePixelRatio)); R.setClearColor(0x090d10);
   host.insertBefore(R.domElement, host.firstChild); G.R=R;
-  G.scene=new THREE.Scene(); G.cam=new THREE.PerspectiveCamera(35,1,1,2000); G.group=new THREE.Group(); G.scene.add(G.group);
+  G.scene=new THREE.Scene(); G.cam=new THREE.PerspectiveCamera(35,1,1,3000);
+  G.group=new THREE.Group(); G.scene.add(G.group); G.world=new THREE.Group(); G.group.add(G.world);
   const c=S.tc.map((v,a)=>v*S.sp[a]); G.c=c;
   const toW=(x,y,z)=>[x*S.sp[0]-c[0], z*S.sp[2]-c[2], -(y*S.sp[1]-c[1])];
   G.toW=toW;
-  // tumour points
   const pos=new Float32Array(S.Nt*3); for (let j=0;j<S.Nt;j++){ const w=toW(S.tX[j],S.tY[j],S.tZ[j]); pos.set(w,j*3); }
   const geo=new THREE.BufferGeometry(); geo.setAttribute("position",new THREE.BufferAttribute(pos,3)); geo.setAttribute("color",new THREE.BufferAttribute(new Float32Array(S.Nt*3),3));
-  G.tum=new THREE.Points(geo,new THREE.PointsMaterial({size:1.9,vertexColors:true,transparent:true,opacity:.85,depthWrite:false})); G.group.add(G.tum);
-  // brain shell (sparse)
-  const sh=[]; for (let x=0;x<S.nx;x+=2) for (let y=0;y<S.ny;y+=2) for (let z=0;z<S.nz;z+=2){ const i=IDX(x,y,z); if (!(S.masks[i]&1)) continue; let edge=false; for (const [a,b,d] of [[2,0,0],[-2,0,0],[0,2,0],[0,-2,0],[0,0,2],[0,0,-2]]){ const X=x+a,Y=y+b,Z=z+d; if (X<0||Y<0||Z<0||X>=S.nx||Y>=S.ny||Z>=S.nz||!(S.masks[IDX(X,Y,Z)]&1)){edge=true;break;} } if (edge) sh.push(...toW(x,y,z)); }
-  const sg=new THREE.BufferGeometry(); sg.setAttribute("position",new THREE.BufferAttribute(Float32Array.from(sh),3));
-  G.group.add(new THREE.Points(sg,new THREE.PointsMaterial({size:1.2,color:0x55606b,transparent:true,opacity:.35,depthWrite:false})));
-  // no-go zone
+  G.tum=new THREE.Points(geo,new THREE.PointsMaterial({size:2.4,vertexColors:true,transparent:true,opacity:.9,depthWrite:false})); G.tum.renderOrder=1; G.world.add(G.tum);
   const ng=[]; for (let i=0;i<S.N;i++) if ((S.masks[i]&4) && (i%3===0)){ const z=i%S.nz,y=Math.floor(i/S.nz)%S.ny,x=Math.floor(i/(S.nz*S.ny)); ng.push(...toW(x,y,z)); }
-  if (ng.length){ const ngg=new THREE.BufferGeometry(); ngg.setAttribute("position",new THREE.BufferAttribute(Float32Array.from(ng),3)); G.group.add(new THREE.Points(ngg,new THREE.PointsMaterial({size:1.4,color:0xff6a5c,transparent:true,opacity:.25,depthWrite:false}))); }
-  G.specGroup=new THREE.Group(); G.group.add(G.specGroup);
-  G.cloud=new THREE.Points(new THREE.BufferGeometry(), new THREE.PointsMaterial({size:1.6,color:0xffffff,transparent:true,opacity:.6,depthWrite:false})); G.group.add(G.cloud);
-  G.scene.add(new THREE.AmbientLight(0xffffff,.7)); const dl=new THREE.DirectionalLight(0xffffff,.6); dl.position.set(1,1,1); G.scene.add(dl);
-  G.rx=-0.35; G.ry=0.9; G.auto=true; G.dist=210;
-  let dragging=false,lx=0,ly=0; const el=R.domElement;
-  el.addEventListener("pointerdown",e=>{dragging=true;G.auto=false;lx=e.clientX;ly=e.clientY;el.setPointerCapture(e.pointerId);});
-  el.addEventListener("pointermove",e=>{ if(!dragging) return; G.ry+= (e.clientX-lx)*0.01; G.rx+=(e.clientY-ly)*0.01; G.rx=Math.max(-1.4,Math.min(1.4,G.rx)); lx=e.clientX; ly=e.clientY; });
-  el.addEventListener("pointerup",()=>dragging=false);
-  el.addEventListener("wheel",e=>{ e.preventDefault(); G.dist=Math.max(80,Math.min(500,G.dist*(1+Math.sign(e.deltaY)*0.08))); },{passive:false});
+  if (ng.length){ const ngg=new THREE.BufferGeometry(); ngg.setAttribute("position",new THREE.BufferAttribute(Float32Array.from(ng),3)); G.world.add(new THREE.Points(ngg,new THREE.PointsMaterial({size:1.4,color:0xff6a5c,transparent:true,opacity:.25,depthWrite:false}))); }
+  G.specGroup=new THREE.Group(); G.world.add(G.specGroup);
+  G.cloud=new THREE.Points(new THREE.BufferGeometry(), new THREE.PointsMaterial({size:1.6,color:0xffffff,transparent:true,opacity:.6,depthWrite:false})); G.world.add(G.cloud);
+  G.scene.add(new THREE.HemisphereLight(0xffffff,0x3a2b28,.85));
+  const k1=new THREE.DirectionalLight(0xffffff,.8); k1.position.set(1,1.2,1.6); G.scene.add(k1);
+  const k2=new THREE.DirectionalLight(0xbcd4ff,.3); k2.position.set(-1.2,-.4,-1); G.scene.add(k2);
+  const home={rx:-0.3,ry:0.9,dist:470}; G.home=home;
+  G.rx=home.rx; G.ry=home.ry; G.dist=home.dist; setAuto(true);
+  const zoom=f=>{ G.dist=Math.max(140,Math.min(900,G.dist*f)); };
+  $("b3Rot").onclick=()=>setAuto(!G.auto);
+  $("b3In").onclick=()=>zoom(0.85); $("b3Out").onclick=()=>zoom(1/0.85);
+  $("b3Reset").onclick=()=>{ G.rx=home.rx; G.ry=home.ry; G.dist=home.dist; setAuto(true); };
+  $("s3Op").oninput=e=>setBrainOpacity(+e.target.value/100);
+  $("s3Op").value=Math.round(BRAIN_OP*100);
+  const ptrs=new Map(); let pinch=0; const el=R.domElement;
+  el.style.touchAction="none";
+  el.addEventListener("pointerdown",e=>{ ptrs.set(e.pointerId,[e.clientX,e.clientY]); setAuto(false); el.setPointerCapture(e.pointerId); pinch=0; });
+  el.addEventListener("pointermove",e=>{ if (!ptrs.has(e.pointerId)) return; const prev=ptrs.get(e.pointerId); ptrs.set(e.pointerId,[e.clientX,e.clientY]);
+    if (ptrs.size===1){ G.ry+=(e.clientX-prev[0])*0.01; G.rx+=(e.clientY-prev[1])*0.01; G.rx=Math.max(-1.4,Math.min(1.4,G.rx)); }
+    else if (ptrs.size===2){ const [p,q]=[...ptrs.values()]; const d=Math.hypot(p[0]-q[0],p[1]-q[1]); if (pinch) zoom(pinch/d); pinch=d; } });
+  const up=e=>{ ptrs.delete(e.pointerId); pinch=0; };
+  el.addEventListener("pointerup",up); el.addEventListener("pointercancel",up);
+  el.addEventListener("wheel",e=>{ e.preventDefault(); zoom(1+Math.sign(e.deltaY)*0.08); },{passive:false});
   const reduce=matchMedia("(prefers-reduced-motion: reduce)").matches;
   (function loop(){ if (G.R!==R) return; if (G.auto && !reduce) G.ry+=0.004; G.group.rotation.set(G.rx,G.ry,0); G.cam.position.set(0,0,G.dist); G.cam.lookAt(0,0,0); R.render(G.scene,G.cam); requestAnimationFrame(loop); })();
   update3D();
+  $("lbl3d").textContent="Building 3D surface\u2026";
+  setTimeout(()=>buildBrain(R),60);
 }
 function update3D(){
   if (!G.tum) return;
